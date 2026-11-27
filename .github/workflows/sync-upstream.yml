@@ -1,0 +1,55 @@
+name: Sync upstream (morluto/rea)
+
+# Auto-sync fork ini dengan upstream morluto/rea, tiap hari 04:00 WIB
+# + bisa dijalankan manual (workflow_dispatch).
+#
+# ATURAN PENTING: sync ini MERGE, bukan reset --hard. File khusus fork
+# (.github/workflows/sync-upstream.yml ini + .agents/skills/reverse-engineering/)
+# harus selamat dari sync. Kalau merge konflik di path khusus fork, versi
+# fork yang dipertahankan; untuk file lain, versi upstream yang menang.
+# Jadi skill dari Hozin tidak pernah hilang saat upstream di-update.
+
+on:
+  schedule:
+    - cron: "0 21 * * *" # 04:00 WIB setiap hari
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Merge upstream main
+        run: |
+          set -e
+          git config user.name "Hozin King"
+          git config user.email "150496625+hozin-king@users.noreply.github.com"
+          git remote add upstream https://github.com/morluto/rea.git || true
+          git fetch upstream main
+          if git merge-base --is-ancestor HEAD upstream/main; then
+            # Fork tertinggal lurus: fast-forward saja.
+            git merge --ff-only upstream/main
+          else
+            # Fork sudah punya commit sendiri: merge biasa.
+            git merge upstream/main --no-edit -m "sync: merge upstream morluto/rea main" || {
+              echo "Konflik merge: path khusus fork dipertahankan, sisanya ikut upstream."
+              for p in $(git diff --name-only --diff-filter=U); do
+                case "$p" in
+                  .github/workflows/sync-upstream.yml|.agents/skills/reverse-engineering/*)
+                    git checkout --ours -- "$p" ;;
+                  *)
+                    git checkout --theirs -- "$p" ;;
+                esac
+              done
+              git add -A
+              git commit -m "sync: merge upstream morluto/rea main (konflik: path fork dipertahankan)" || true
+            }
+          fi
+          git push origin main
